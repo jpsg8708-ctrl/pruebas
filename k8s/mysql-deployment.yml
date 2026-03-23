@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      # VULNERABILITY FIX: deshabilitar automount de service account token (MEDIUM)
+      automountServiceAccountToken: false
+      containers:
+      - name: mysql
+        image: mysql:8.0
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3306
+        env:
+        - name: MYSQL_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: root-password
+        - name: MYSQL_DATABASE
+          value: "tododb"
+        - name: MYSQL_USER
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: user
+        - name: MYSQL_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: password
+        volumeMounts:
+        - name: mysql-data
+          mountPath: /var/lib/mysql
+        - name: mysql-init
+          mountPath: /docker-entrypoint-initdb.d
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        # NOTA: MySQL 8.0 requiere iniciar como root para la inicialización de la BD.
+        # No se puede aplicar runAsNonRoot, runAsUser ni allowPrivilegeEscalation: false
+        # porque el entrypoint usa 'gosu' para cambiar de root a mysql (uid 999).
+        # VULNERABILITY FIX parcial: drop NET_RAW (MEDIUM - NET_RAW capability)
+        securityContext:
+          capabilities:
+            drop:
+              - NET_RAW
+        # VULNERABILITY FIX: readinessProbe (MEDIUM - Readiness Probe Not Configured)
+        readinessProbe:
+          exec:
+            command:
+            - mysqladmin
+            - ping
+            - -h
+            - localhost
+          initialDelaySeconds: 20
+          periodSeconds: 10
+        # VULNERABILITY FIX: livenessProbe (INFO - Liveness Probe Not Defined)
+        livenessProbe:
+          exec:
+            command:
+            - mysqladmin
+            - ping
+            - -h
+            - localhost
+          initialDelaySeconds: 30
+          periodSeconds: 15
+      volumes:
+      - name: mysql-data
+        emptyDir: {}
+      - name: mysql-init
+        configMap:
+          name: mysql-init-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: default
+spec:
+  selector:
+    app: mysql
+  ports:
+  - port: 3306
+    targetPort: 3306

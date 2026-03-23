@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: default
+spec:
+  # VULNERABILITY FIX: sin replicas fijas cuando hay HPA (INFO - HPA Targeted Deployments)
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      # VULNERABILITY FIX: deshabilitar automount de service account token (MEDIUM)
+      automountServiceAccountToken: false
+      containers:
+      - name: backend
+        image: localhost:5001/todo-backend:1.0
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 3000
+        env:
+        - name: DB_HOST
+          value: "db"
+        - name: DB_USER
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: user
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: mysql-secret
+              key: password
+        - name: DB_NAME
+          value: "tododb"
+        - name: PORT
+          value: "3000"
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "10m"
+          limits:
+            memory: "128Mi"
+            cpu: "50m"
+        # VULNERABILITY FIX: securityContext (HIGH - Privilege Escalation Allowed)
+        # VULNERABILITY FIX: runAsNonRoot (MEDIUM - Container Running As Root)
+        # VULNERABILITY FIX: readOnlyRootFilesystem (LOW - Root Container Not Mounted Read-only)
+        # VULNERABILITY FIX: drop capabilities (MEDIUM - NET_RAW/No Drop Capabilities)
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 1000
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+        # Volumen temporal necesario para que Node.js funcione con readOnlyRootFilesystem
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        # VULNERABILITY FIX: readinessProbe (MEDIUM - Readiness Probe Not Configured)
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        # VULNERABILITY FIX: livenessProbe (INFO - Liveness Probe Not Defined)
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 15
+          periodSeconds: 10
+      volumes:
+      - name: tmp
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: default
+spec:
+  type: NodePort
+  selector:
+    app: backend
+  ports:
+  - port: 3000
+    targetPort: 3000
+    nodePort: 30000
